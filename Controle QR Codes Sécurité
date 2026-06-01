@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Giga Dashboard - Bal des 3èmes</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; text-align: center; }
+        .container { max-width: 800px; margin: auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        h1 { color: #333; margin-bottom: 20px; }
+        .tabs { display: flex; justify-content: center; gap: 10px; margin-bottom: 20px; }
+        .tab-btn { background: #6c757d; color: white; border: none; padding: 12px 25px; font-size: 16px; border-radius: 8px; cursor: pointer; transition: 0.3s; }
+        .tab-btn.active { background: #007bff; font-weight: bold; }
+        .panel { display: none; }
+        .panel.active { display: block; }
+        
+        /* Onglet Générateur */
+        textarea { width: 100%; height: 120px; padding: 10px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box; font-size: 16px; }
+        button.action-btn { background: #28a745; color: white; border: none; padding: 12px 20px; font-size: 16px; border-radius: 6px; cursor: pointer; width: 100%; margin-top: 10px; }
+        #liste-badges { display: flex; flex-wrap: wrap; gap: 15px; justify-content: center; margin-top: 20px; }
+        .badge { border: 2px dashed #ff4757; padding: 15px; background: white; text-align: center; width: 160px; border-radius: 8px; }
+        .badge .nom { font-weight: bold; margin-bottom: 8px; color: #2f3542; font-size: 14px; }
+        .badge .qr { display: flex; justify-content: center; }
+
+        /* Onglet Scanner */
+        #reader { width: 100%; max-width: 450px; margin: auto; border-radius: 8px; overflow: hidden; }
+        #resultat { margin-top: 20px; padding: 20px; font-size: 22px; font-weight: bold; border-radius: 8px; }
+        .success { background-color: #2ed573; color: white; }
+        .error { background-color: #ff4757; color: white; }
+
+        /* Onglet Config Sync */
+        .sync-box { background: #eccc68; padding: 15px; border-radius: 6px; text-align: left; font-size: 14px; word-break: break-all; margin-top: 10px; }
+
+        /* Impression */
+        @media print {
+            .tabs, .no-print, #reader, #resultat { display: none !important; }
+            body { background: white; padding: 0; }
+            .container { box-shadow: none; padding: 0; max-width: 100%; }
+            .panel { display: none !important; }
+            #panel-generateur { display: block !important; }
+            .badge { border: 1px dashed #000; page-break-inside: avoid; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎉 Bal des 3èmes - Sécurité QR</h1>
+    
+    <div class="tabs no-print">
+        <button class="tab-btn active" onclick="switchTab('generateur')">1. Générateur & Impression</button>
+        <button class="tab-btn" onclick="switchTab('scanner')">2. Scanner de l'Entrée</button>
+        <button class="tab-btn" onclick="switchTab('sync')">⚙️ Synchro Téléphone</button>
+    </div>
+
+    <div id="panel-generateur" class="panel active">
+        <div class="no-print">
+            <p>Colle la liste des élèves (un nom par ligne) :</p>
+            <textarea id="liste-noms" placeholder="Ex:&#10;Julien Bourdon&#10;Sarah Conde&#10;Amine Harit"></textarea>
+            <button class="action-btn" onclick="genererTout()">Générer les QR Sécurisés</button>
+            <button class="action-btn" style="background:#007bff;" onclick="window.print()">Imprimer les Badges 🖨️</button>
+        </div>
+        <div id="liste-badges"></div>
+    </div>
+
+    <div id="panel-scanner" class="panel">
+        <h2>Scanner de Contrôle</h2>
+        <div id="reader"></div>
+        <div id="resultat">En attente de scan...</div>
+    </div>
+
+    <div id="panel-sync" class="panel">
+        <h2>Transférer la liste sur ton téléphone</h2>
+        <p>Si tu as généré les QR sur ton PC mais que tu veux scanner avec ton téléphone, copie ce code secret et colle-le dans ton téléphone :</p>
+        <button class="action-btn" style="background:#57606f;" onclick="copierToken()">Copier le code de synchro</button>
+        <div class="sync-box" id="sync-token-display">Aucune liste générée pour le moment.</div>
+        <br>
+        <p>Pour importer une liste existante sur ce téléphone :</p>
+        <input type="text" id="import-token-input" style="width:80%; padding:8px;" placeholder="Colle le code de synchro ici">
+        <button class="action-btn" style="background:#1e90ff; width:auto;" onclick="importerToken()">Importer</button>
+    </div>
+</div>
+
+<script>
+    // Variables globales (sauvegardées dans le navigateur)
+    let baseEleves = JSON.parse(localStorage.getItem('baseEleves')) || {};
+
+    // Fonction pour changer d'onglet
+    function switchTab(tabName) {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        
+        if(tabName === 'generateur') {
+            document.querySelector('[onclick="switchTab(\'generateur\')"]').classList.add('active');
+            document.getElementById('panel-generateur').classList.add('active');
+        } else if(tabName === 'scanner') {
+            document.querySelector('[onclick="switchTab(\'scanner\')"]').classList.add('active');
+            document.getElementById('panel-scanner').classList.add('active');
+            demarrerScanner();
+        } else if(tabName === 'sync') {
+            document.querySelector('[onclick="switchTab(\'sync\')"]').classList.add('active');
+            document.getElementById('panel-sync').classList.add('active');
+            majSyncDisplay();
+        }
+    }
+
+    // Génère une chaîne aléatoire (ex: A8F2)
+    function d() { return Math.random().toString(36).substring(2, 6).toUpperCase(); }
+
+    // GENERATEUR
+    function genererTout() {
+        const container = document.getElementById('liste-badges');
+        const texte = document.getElementById('liste-noms').value;
+        container.innerHTML = "";
+        baseEleves = {}; // Reset
+
+        const lignes = texte.split('\n');
+        lignes.forEach(nom => {
+            const nomNettoye = nom.trim();
+            if (nomNettoye.length > 0) {
+                // Création du jeton ultra sécurisé : Nom + Code Aléatoire
+                const tokenAleatoire = d();
+                const qrContenu = nomNettoye + "#" + tokenAleatoire;
+
+                // Enregistrement dans notre base
+                baseEleves[qrContenu] = nomNettoye;
+
+                // Création HTML du badge
+                const badgeDiv = document.createElement('div');
+                badgeDiv.className = 'badge';
+                const nomDiv = document.createElement('div');
+                nomDiv.className = 'nom';
+                nomDiv.innerText = nomNettoye;
+                const qrDiv = document.createElement('div');
+                qrDiv.className = 'qr';
+
+                badgeDiv.appendChild(nomDiv);
+                badgeDiv.appendChild(qrDiv);
+                container.appendChild(badgeDiv);
+
+                // Génération visuelle du QR code
+                new QRCode(qrDiv, { text: qrContenu, width: 128, height: 128, correctLevel : QRCode.CorrectLevel.H });
+            }
+        });
+
+        localStorage.setItem('baseEleves', JSON.stringify(baseEleves));
+        alert("Génération réussie ! " + Object.keys(baseEleves).length + " élèves enregistrés.");
+        majSyncDisplay();
+    }
+
+    // SCANNER
+    let html5QrcodeScanner = null;
+    function demarrerScanner() {
+        if (!html5QrcodeScanner) {
+            html5QrcodeScanner = new Html5QrcodeScanner("reader", { fps: 15, qrbox: 250 });
+            html5QrcodeScanner.render(onScanSuccess);
+        }
+    }
+
+    function onScanSuccess(decodedText) {
+        const resultDiv = document.getElementById('resultat');
+        
+        // Vérification magique
+        if (baseEleves[decodedText]) {
+            const blazeEleve = baseEleves[decodedText];
+            resultDiv.innerHTML = "✅ BON ! <br><span style='font-size:32px;'>" + blazeEleve + "</span><br>Accès Autorisé 🎉";
+            resultDiv.className = "success";
+        } else {
+            // Sécurité : On nettoie l'affichage pour ne pas afficher le code secret si c'est un faux
+            const blazeTente = decodedText.split('#')[0];
+            resultDiv.innerHTML = "❌ REFUSÉ ! <br>Ce code est invalide ou falsifié.<br>(Tentative : " + blazeTente + ")";
+            resultDiv.className = "error";
+        }
+    }
+
+    // SYNCHRONISATION
+    function majSyncDisplay() {
+        const display = document.getElementById('sync-token-display');
+        if(Object.keys(baseEleves).length > 0) {
+            display.innerText = btoa(unescape(encodeURIComponent(JSON.stringify(baseEleves))));
+        } else {
+            display.innerText = "Aucune liste générée pour le moment.";
+        }
+    }
+
+    function copiarToken() {
+        const txt = document.getElementById('sync-token-display').innerText;
+        navigator.clipboard.writeText(txt);
+        alert("Code copié ! Envoie-le toi par message/mail sur ton téléphone.");
+    }
+
+    function importerToken() {
+        try {
+            const token = document.getElementById('import-token-input').value;
+            const decodage = decodeURIComponent(escape(atob(token)));
+            baseEleves = JSON.parse(decodage);
+            localStorage.setItem('baseEleves', JSON.stringify(baseEleves));
+            alert("✅ Super ! Base de données importée. " + Object.keys(baseEleves).length + " élèves chargés.");
+            document.getElementById('import-token-input').value = "";
+        } catch(e) {
+            alert("❌ Code invalide. Assure-toi d'avoir tout copié.");
+        }
+    }
+</script>
+</body>
+</html>
